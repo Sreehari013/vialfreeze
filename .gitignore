@@ -182,3 +182,4 @@ cython_debug/
 .venv/
 .env
 __pycache__/
+deploy.zip
