@@ -1,9 +1,11 @@
 """
-VialFreeze — AWS Lambda Validation Router (ap-south-1, Python 3.12)
+VialFreeze — AWS Lambda Validation Router (ap-southeast-2, Python 3.12)
 Routes:
-  - OPTIONS *       -> 200 with CORS headers
-  - GET     /health -> 200 service status + IST timestamp
-  - POST    /analyze -> validates payload, fetches live weather, runs thermal ODE
+  - OPTIONS *        -> 200 with CORS headers
+  - GET     /health  -> 200 service status + IST timestamp
+  - POST    /analyze -> validates payload, fetches live weather, runs thermal ODE, saves session
+  - POST    /dispatch -> atomically flips PENDING -> DISPATCHED (blocks RED with 409 Conflict)
+  - GET     /sessions -> returns latest sessions sorted by created_at descending
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from db import attempt_dispatch, list_recent_sessions, save_session
 from physics import normalize_manifest, simulate_carrier_curves
 from weather_client import fetch_open_meteo, get_weather
 
@@ -23,6 +26,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 CORS_HEADERS = {
     "Content-Type": "application/json",
 }
+
 
 def _response(status_code: int, body: dict[str, Any]) -> dict[str, Any]:
     return {
@@ -45,18 +49,9 @@ def _check_finite_range(name: str, raw: Any, low: float, high: float) -> float:
 
 
 def validate_analyze_payload(payload: Any) -> dict[str, Any]:
-    """
-    Validate POST /analyze payload:
-      - Either valid (latitude, longitude) in [-90, 90] / [-180, 180] OR a location city string
-      - freezer_temp_c in [-30, -5] (default -20.0)
-      - planned_wait_mins in [0, 480] (default 0.0)
-      - non-empty vaccines list of official UIP vaccine names
-      - optional coolant_mode ('ice_pack' | 'cool_water_pack') and override_temp_c
-    """
     if not isinstance(payload, dict):
         raise ValueError("Request body must be a JSON object.")
 
-    # 1. Location or Coordinates
     has_lat = payload.get("latitude") is not None
     has_lon = payload.get("longitude") is not None
     raw_location = payload.get("location")
@@ -79,27 +74,20 @@ def validate_analyze_payload(payload: Any) -> dict[str, Any]:
     if location is None and latitude is None:
         raise ValueError("Provide either 'location' (city name) or 'latitude' and 'longitude'.")
 
-       # 2. Freezer temperature (-30°C to -5°C)
     raw_freezer = -20.0 if payload.get("freezer_temp_c") is None else payload["freezer_temp_c"]
     freezer_temp_c = _check_finite_range("freezer_temp_c", raw_freezer, -30.0, -5.0)
 
-    # 3. Planned conditioning wait time (0 to 480 minutes)
     raw_wait = 0.0 if payload.get("planned_wait_mins") is None else payload["planned_wait_mins"]
     planned_wait_mins = _check_finite_range("planned_wait_mins", raw_wait, 0.0, 480.0)
 
-
-    # 4. Non-empty UIP vaccines list (accepts 'vaccines' or alias 'manifest')
     vaccines_raw = payload.get("vaccines", payload.get("manifest"))
     if not isinstance(vaccines_raw, list) or len(vaccines_raw) == 0:
         raise ValueError("'vaccines' must be a non-empty list of UIP vaccine names.")
     canonical_vaccines, _, _ = normalize_manifest(vaccines_raw)
 
-    # 5. Coolant mode
     raw_mode = "ice_pack" if payload.get("coolant_mode") is None else payload["coolant_mode"]
     coolant_mode = str(raw_mode).strip().lower()
 
-
-    # 6. Optional ambient temperature override (for UI sliders / stress tests)
     override_temp_c: float | None = None
     if payload.get("override_temp_c") is not None:
         override_temp_c = _check_finite_range(
@@ -119,7 +107,6 @@ def validate_analyze_payload(payload: Any) -> dict[str, Any]:
 
 
 def _resolve_weather(valid: dict[str, Any]) -> dict[str, Any]:
-    """Fetch live weather by city name OR direct coordinates, with override support."""
     if valid["location"] is not None:
         return get_weather(valid["location"], override_temp_c=valid["override_temp_c"])
 
@@ -162,6 +149,35 @@ def _resolve_weather(valid: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _derive_risk_status(analysis: dict[str, Any], ambient_c: float, coolant_mode: str) -> str:
+    """Determine RED vs GREEN safety verdict from thermal simulation output."""
+    explicit = str(analysis.get("risk_status") or "").upper()
+    if explicit in {"RED", "AMBER", "GREEN"}:
+        return explicit
+    if analysis.get("breach_detected") is True or analysis.get("planned_breach_detected") is True:
+        return "RED"
+    if analysis.get("planned_breach_minute") is not None or analysis.get("breach_minute") is not None:
+        return "RED"
+
+    threshold = analysis.get(
+        "freeze_kill_c",
+        analysis.get("freeze_threshold_c", analysis.get("critical_freeze_temp_c")),
+    )
+    has_freeze_sensitive = (
+        threshold is not None
+        if any(k in analysis for k in ("freeze_kill_c", "freeze_threshold_c", "critical_freeze_temp_c"))
+        else True
+    )
+    if has_freeze_sensitive and coolant_mode == "ice_pack" and ambient_c <= 0.5:
+        return "RED"
+
+    min_planned = analysis.get("min_vial_temp_planned_c")
+    if threshold is not None and min_planned is not None and float(min_planned) <= float(threshold):
+        return "RED"
+    return "GREEN"
+
+
+
 def _parse_json_body(event: dict[str, Any]) -> Any:
     raw_body = event.get("body")
     if raw_body is None or raw_body == "":
@@ -199,7 +215,7 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
             },
         )
 
-    # 3. Main thermal analysis endpoint
+    # 3. Main thermal analysis endpoint (persists session to DynamoDB)
     if method == "POST" and path == "/analyze":
         try:
             payload = _parse_json_body(event)
@@ -221,55 +237,88 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
         except Exception as err:
             return _response(502, {"error": f"Analysis failed: {err}"})
 
+        risk_status = _derive_risk_status(
+            analysis, weather["ambient_temp_c"], valid["coolant_mode"]
+        )
+
+        try:
+            saved_session = save_session(
+                {
+                    "location": weather["location"],
+                    "ambient_temp_c": weather["ambient_temp_c"],
+                    "weather_source": weather.get("source", "unknown"),
+                    "vaccines": valid["vaccines"],
+                    "coolant_mode": valid["coolant_mode"],
+                    "planned_wait_mins": valid["planned_wait_mins"],
+                    "freezer_temp_c": valid["freezer_temp_c"],
+                    "min_vial_temp_planned_c": analysis.get("min_vial_temp_planned_c"),
+                    "min_vial_temp_safe_c": analysis.get("min_vial_temp_safe_c"),
+                    "risk_status": risk_status,
+                }
+            )
+        except Exception as err:
+            return _response(500, {"error": f"Failed to persist session: {err}"})
+
+
         return _response(
             200,
             {
                 "status": "ok",
+                "session_id": saved_session["session_id"],
+                "risk_status": saved_session["risk_status"],
+                "dispatch_status": saved_session["dispatch_status"],
                 "weather": weather,
                 "analysis": analysis,
             },
         )
 
+    # 4. Atomic conditional dispatch endpoint (blocks RED at DynamoDB layer)
+    if method == "POST" and path == "/dispatch":
+        try:
+            payload = _parse_json_body(event)
+            if not isinstance(payload, dict):
+                raise ValueError("Request body must be a JSON object.")
+            raw_sid = payload.get("session_id")
+            if not isinstance(raw_sid, str) or not (1 <= len(raw_sid.strip()) <= 128):
+                raise ValueError("'session_id' must be a non-empty string (max 128 chars).")
+            session_id = raw_sid.strip()
+        except ValueError as err:
+            return _response(400, {"error": str(err)})
+
+
+        try:
+            status_code, body = attempt_dispatch(session_id)
+            return _response(status_code, body)
+        except Exception as err:
+            return _response(500, {"error": f"Dispatch failed: {err}"})
+
+    # 5. Recent sessions audit list
+    if method == "GET" and path == "/sessions":
+        qparams = event.get("queryStringParameters") or {}
+        try:
+            limit = int(qparams.get("limit", 10))
+        except (TypeError, ValueError):
+            limit = 10
+
+        try:
+            sessions = list_recent_sessions(limit=limit)
+            return _response(
+                200,
+                {
+                    "status": "ok",
+                    "count": len(sessions),
+                    "sessions": sessions,
+                },
+            )
+        except Exception as err:
+            return _response(500, {"error": f"Failed to list sessions: {err}"})
+
     return _response(
         404,
-        {"error": f"Route {method} {path} not found. Use GET /health or POST /analyze."},
-    )
-
-
-if __name__ == "__main__":
-    print("=== Local Lambda Router Smoke Test ===")
-    h = lambda_handler({"requestContext": {"http": {"method": "GET"}}, "rawPath": "/health"})
-    print("GET /health ->", h["statusCode"], h["body"])
-
-    bad = lambda_handler(
         {
-            "requestContext": {"http": {"method": "POST"}},
-            "rawPath": "/analyze",
-            "body": json.dumps({"latitude": 999, "longitude": 77.5, "vaccines": ["HepB"]}),
-        }
-    )
-    print("POST /analyze (invalid) ->", bad["statusCode"], bad["body"])
-
-    ok = lambda_handler(
-        {
-            "requestContext": {"http": {"method": "POST"}},
-            "rawPath": "/analyze",
-            "body": json.dumps(
-                {
-                    "latitude": 34.1526,
-                    "longitude": 77.5771,
-                    "freezer_temp_c": -20.0,
-                    "planned_wait_mins": 30,
-                    "vaccines": ["HepB", "OPV"],
-                }
-            ),
-        }
-    )
-    parsed = json.loads(ok["body"])
-    print(
-        "POST /analyze (Leh coords) ->",
-        ok["statusCode"],
-        f"Ambient={parsed['weather']['ambient_temp_c']}°C,",
-        f"PlannedMin={parsed['analysis']['min_vial_temp_planned_c']}°C,",
-        f"SafeMin={parsed['analysis']['min_vial_temp_safe_c']}°C",
+            "error": (
+                f"Route {method} {path} not found. "
+                "Use GET /health, POST /analyze, POST /dispatch, or GET /sessions."
+            )
+        },
     )
