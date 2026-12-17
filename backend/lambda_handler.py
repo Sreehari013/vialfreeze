@@ -22,11 +22,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 CORS_HEADERS = {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "content-type",
 }
-
 
 def _response(status_code: int, body: dict[str, Any]) -> dict[str, Any]:
     return {

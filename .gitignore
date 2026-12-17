@@ -183,3 +183,5 @@ cython_debug/
 .env
 __pycache__/
 deploy.zip
+node_modules/
+frontend/dist/

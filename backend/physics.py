@@ -47,9 +47,9 @@ DEFAULT_ALPHA_IN = 0.025            # Baseline pack-to-vial heat coupling (1 / m
 BUFFER_SHIELD_REDUCTION = 0.35      # 35% reduction in alpha_in with buffer vials
 DEFAULT_K_WALL = 0.0022             # Carrier insulation wall leak to ambient (1 / min)
 DEFAULT_ALPHA_PACK_VIAL = 0.012     # Vial-to-pack reciprocal coupling (1 / min)
-DEFAULT_K_VIAL_AMB = 0.0012         # Minor direct ambient leak to vial core (1 / min)
+DEFAULT_K_VIAL_AMB = 0.0            # Minor direct ambient leak to vial core (1 / min)
 LATENT_MELT_BUDGET_C = 18.0         # Ice-pack 0°C melting plateau energy (°C-eq)
-LATENT_FREEZE_BUDGET_C = 16.0       # Cool-water-pack 0°C freezing plateau energy (°C-eq)
+LATENT_FREEZE_BUDGET_C = 22.0       # Cool-water-pack 0°C freezing plateau energy (°C-eq)
 SIMULATION_MINUTES = 360            # 6-hour transit window
 SAMPLE_STEP_MINUTES = 15            # 15-minute sampling: [0, 15, 30, ..., 360]
 
@@ -66,8 +66,8 @@ def normalize_manifest(manifest: list[str]) -> tuple[list[str], dict[str, list[s
     Validate UIP vaccine names, build outer_buffer vs. inner_protected layout,
     and determine the strictest (highest) freeze-kill threshold in the carrier.
     """
-    if not manifest:
-        raise ValueError("manifest must contain at least one UIP vaccine.")
+    if isinstance(manifest, str) or not manifest:
+        raise ValueError("manifest must be a non-empty list of UIP vaccine names.")
 
     canonical_list: list[str] = []
     outer_buffer: list[str] = []
@@ -231,6 +231,9 @@ def simulate_carrier_curves(
     freezer_temp_c = _validate_finite("freezer_temp_c", freezer_temp_c)
     initial_vial_c = _validate_finite("initial_vial_c", initial_vial_c)
     alpha_in = _validate_finite("alpha_in", alpha_in)
+
+    if alpha_in <= 0:
+        raise ValueError("alpha_in must be positive.")
 
     mode = coolant_mode.strip().lower()
     if mode not in ("ice_pack", "cool_water_pack"):
