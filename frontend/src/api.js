@@ -1,7 +1,7 @@
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 const TIMEOUT_MS = 15000;
 
-async function requestWithTimeout(path, options = {}) {
+async function requestWithTimeout(path, options = {}, { allowConflict = false } = {}) {
   if (!API_BASE) {
     throw new Error('VITE_API_URL is not configured. Check frontend/.env or Amplify environment variables.');
   }
@@ -21,9 +21,12 @@ async function requestWithTimeout(path, options = {}) {
 
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(data.error || `Server returned HTTP ${response.status}`);
+      if (allowConflict && (response.status === 409 || response.status === 404)) {
+        return { statusCode: response.status, ...data };
+      }
+      throw new Error(data.error || data.message || `Server returned HTTP ${response.status}`);
     }
-    return data;
+    return allowConflict ? { statusCode: response.status, ...data } : data;
   } catch (err) {
     if (err.name === 'AbortError') {
       throw new Error('Request timed out after 15 seconds. Please check your connection and try again.');
@@ -42,14 +45,25 @@ export function analyzeSession(payload) {
 }
 
 export function dispatchSession(payload) {
-  return requestWithTimeout('/dispatch', {
-    method: 'POST',
-    body: JSON.stringify(payload),
+  return requestWithTimeout(
+    '/dispatch',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    { allowConflict: true }
+  );
+}
+
+export function fetchSessions(limit = 10) {
+  return requestWithTimeout(`/sessions?limit=${limit}`, {
+    method: 'GET',
   });
 }
 
-export function fetchSessions() {
-  return requestWithTimeout('/sessions', {
-    method: 'GET',
+export function sendPhcAlert(payload) {
+  return requestWithTimeout('/alert', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }

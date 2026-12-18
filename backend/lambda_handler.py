@@ -163,6 +163,26 @@ def _resolve_weather(valid: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _extract_heat_breach(analysis: dict[str, Any]) -> tuple[float | None, int | None]:
+    max_temp = analysis.get("max_vial_temp_planned_c")
+    heat_min = analysis.get("heat_breach_minute")
+    points = analysis.get("sampled_points") or []
+    if points and isinstance(points, list):
+        temps = []
+        for pt in points:
+            if not isinstance(pt, dict):
+                continue
+            val = pt.get("planned_vial_c", pt.get("planned_c", pt.get("planned")))
+            if val is not None:
+                fval = float(val)
+                temps.append(fval)
+                if heat_min is None and fval > 8.0:
+                    heat_min = int(pt.get("minute", pt.get("time_min", pt.get("t", 0))))
+        if max_temp is None and temps:
+            max_temp = round(max(temps), 2)
+    return (float(max_temp) if max_temp is not None else None), heat_min
+
+
 def _derive_risk_status(analysis: dict[str, Any], ambient_c: float, coolant_mode: str) -> str:
     """Determine RED vs GREEN safety verdict from thermal simulation output."""
     explicit = str(analysis.get("risk_status") or "").upper()
@@ -187,6 +207,9 @@ def _derive_risk_status(analysis: dict[str, Any], ambient_c: float, coolant_mode
 
     min_planned = analysis.get("min_vial_temp_planned_c")
     if threshold is not None and min_planned is not None and float(min_planned) <= float(threshold):
+        return "RED"
+    max_planned = analysis.get("max_vial_temp_planned_c")
+    if max_planned is not None and float(max_planned) > 8.0:
         return "RED"
     return "GREEN"
 
@@ -246,6 +269,9 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
                 coolant_mode=valid["coolant_mode"],
                 freezer_temp_c=valid["freezer_temp_c"],
             )
+            max_planned_c, heat_breach_min = _extract_heat_breach(analysis)
+            analysis["max_vial_temp_planned_c"] = max_planned_c
+            analysis["heat_breach_minute"] = heat_breach_min
         except ValueError as err:
             return _response(400, {"error": str(err)})
         except Exception as err:
