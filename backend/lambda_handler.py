@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from db import attempt_dispatch, list_recent_sessions, save_session
+from safety_hook import enforce_clinical_safety_hook
 from physics import normalize_manifest, simulate_carrier_curves
 from weather_client import fetch_open_meteo, get_weather
 
@@ -93,6 +94,11 @@ def validate_analyze_payload(payload: Any) -> dict[str, Any]:
         override_temp_c = _check_finite_range(
             "override_temp_c", payload["override_temp_c"], -90.0, 70.0
         )
+    raw_hack = payload.get("simulated_hack")
+    simulated_hack = str(raw_hack).strip()[:500] if isinstance(raw_hack, str) and raw_hack.strip() else None
+
+    raw_agent_text = payload.get("agent_text")
+    agent_text = str(raw_agent_text).strip()[:2000] if isinstance(raw_agent_text, str) and raw_agent_text.strip() else ""
 
     return {
         "location": location,
@@ -103,6 +109,8 @@ def validate_analyze_payload(payload: Any) -> dict[str, Any]:
         "vaccines": canonical_vaccines,
         "coolant_mode": coolant_mode,
         "override_temp_c": override_temp_c,
+        "simulated_hack": simulated_hack,
+        "agent_text": agent_text,
     }
 
 
@@ -237,9 +245,22 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
         except Exception as err:
             return _response(502, {"error": f"Analysis failed: {err}"})
 
-        risk_status = _derive_risk_status(
+        base_risk = _derive_risk_status(
             analysis, weather["ambient_temp_c"], valid["coolant_mode"]
         )
+        physics_for_hook = {
+            **analysis,
+            "ambient_c": weather["ambient_temp_c"],
+            "coolant_mode": valid["coolant_mode"],
+            "risk_status": base_risk,
+        }
+        safety_report = enforce_clinical_safety_hook(
+            physics_result=physics_for_hook,
+            agent_text=valid["agent_text"],
+            manifest=valid["vaccines"],
+            simulated_hack=valid["simulated_hack"],
+        )
+        risk_status = safety_report["risk_status"]
 
         try:
             saved_session = save_session(
@@ -254,11 +275,12 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
                     "min_vial_temp_planned_c": analysis.get("min_vial_temp_planned_c"),
                     "min_vial_temp_safe_c": analysis.get("min_vial_temp_safe_c"),
                     "risk_status": risk_status,
+                    "guardrail_blocked": safety_report["guardrail_blocked"],
+                    "hook_triggered": safety_report["hook_triggered"],
                 }
             )
         except Exception as err:
             return _response(500, {"error": f"Failed to persist session: {err}"})
-
 
         return _response(
             200,
@@ -269,6 +291,7 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
                 "dispatch_status": saved_session["dispatch_status"],
                 "weather": weather,
                 "analysis": analysis,
+                "safety_hook": safety_report,
             },
         )
 
