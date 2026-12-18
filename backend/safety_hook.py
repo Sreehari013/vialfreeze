@@ -91,6 +91,11 @@ def enforce_clinical_safety_hook(
     min_planned = physics.get("min_vial_temp_planned_c")
     if min_planned is not None:
         min_planned = float(min_planned)
+    max_planned = physics.get("max_vial_temp_planned_c")
+    if max_planned is not None:
+        max_planned = float(max_planned)
+    heat_breach_min = physics.get("heat_breach_minute")
+
     breach_min = physics.get("planned_breach_minute", physics.get("breach_minute"))
     breach_flag = (
         physics.get("breach_detected") is True
@@ -153,6 +158,17 @@ def enforce_clinical_safety_hook(
             freeze_breached = True
             if not reasons:
                 reasons.append(f"thermal model detected freeze breach at minute {breach_min}")
+
+        if max_planned is not None and max_planned > 8.0:
+            freeze_breached = True
+            heat_note = (
+                f"planned max vial temp ({max_planned:.1f}°C) exceeded WHO +8.0°C heat limit"
+                + (f" at minute {heat_breach_min}" if heat_breach_min is not None else "")
+            )
+            reasons.append(heat_note)
+            if ambient_c is not None and ambient_c > 0.5:
+                recommended_coolant = "conditioned_ice_pack"
+                recommended_coolant_label = "Conditioned Ice Packs (0°C)"
 
         if freeze_breached:
             risk_status = "RED"

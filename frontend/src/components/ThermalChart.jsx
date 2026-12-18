@@ -19,8 +19,12 @@ export default function ThermalChart({
   if (!sampledPoints || sampledPoints.length === 0) return null;
 
   const allTemps = sampledPoints.flatMap((p) => [p.planned_vial_c, p.safe_vial_c]);
-  const minY = Math.floor(Math.min(-10, ...allTemps) - 2);
-  const maxY = Math.ceil(Math.max(10, ...allTemps) + 2);
+  const minY = Math.floor(Math.min(-10, ...allTemps) / 2) * 2 - 2;
+  const maxY = Math.ceil(Math.max(10, ...allTemps) / 2) * 2 + 2;
+  const yTicks = [];
+  for (let t = minY; t <= maxY; t += 2) {
+    yTicks.push(t);
+  }
 
   return (
     <div className="w-full bg-white border border-blue-100 rounded-2xl shadow-sm p-6">
@@ -60,6 +64,7 @@ export default function ThermalChart({
             />
             <YAxis
               domain={[minY, maxY]}
+              ticks={yTicks}
               stroke="#64748b"
               tick={{ fontSize: 13, fill: '#334155' }}
               tickFormatter={(t) => `${t}°C`}
