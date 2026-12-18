@@ -20,6 +20,7 @@ from typing import Any
 from db import attempt_dispatch, list_recent_sessions, save_session
 from safety_hook import enforce_clinical_safety_hook
 from agent import run_clinical_agent
+from alerts import generate_voice_cue, send_freeze_alert
 from physics import normalize_manifest, simulate_carrier_curves
 from weather_client import fetch_open_meteo, get_weather
 
@@ -100,6 +101,9 @@ def validate_analyze_payload(payload: Any) -> dict[str, Any]:
 
     raw_agent_text = payload.get("agent_text")
     agent_text = str(raw_agent_text).strip()[:2000] if isinstance(raw_agent_text, str) and raw_agent_text.strip() else ""
+   
+    raw_lang = str(payload.get("language") or "en-IN").strip()
+    language = raw_lang if raw_lang in {"en-IN", "hi-IN"} else "en-IN"
 
     return {
         "location": location,
@@ -112,6 +116,7 @@ def validate_analyze_payload(payload: Any) -> dict[str, Any]:
         "override_temp_c": override_temp_c,
         "simulated_hack": simulated_hack,
         "agent_text": agent_text,
+        "language": language,
     }
 
 
@@ -299,6 +304,20 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
             )
         except Exception as err:
             return _response(500, {"error": f"Failed to persist session: {err}"})
+        
+        alert_result = send_freeze_alert(saved_session)
+        voice_text = agent_result["advisory_short"]
+        if risk_status == "RED" and base_risk != "RED":
+            voice_text = (
+                f"Clinical safety override for {weather['location']}: freeze risk detected. "
+                f"Hold dispatch and follow the VialFreeze safe protocol before packing."
+            )
+        elif safety_report["hook_triggered"] == "NO_SALT_WATER_OVERRIDE":
+            voice_text = (
+                f"Safety override: adding salt or brine to vaccine ice packs is strictly prohibited. "
+                f"{voice_text}"
+            )
+        voice_cue = generate_voice_cue(voice_text, language=valid["language"])
 
         # Structured trace for AWS CloudWatch Logs
         print(
@@ -311,6 +330,8 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
                     "agent_mode": agent_result["agent_mode"],
                     "agent_trace": agent_result["agent_trace"],
                     "hook_triggered": safety_report["hook_triggered"],
+                    "sns_message_id": alert_result.get("sns_message_id"),
+                    "voice_status": voice_cue.get("status"),
                 }
             )
         )
@@ -326,6 +347,8 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
                 "analysis": analysis,
                 "agent": agent_payload,
                 "safety_hook": safety_report,
+                "alerts": alert_result,
+                "voice_cue": voice_cue,
             },
         )
 
@@ -369,6 +392,18 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
             )
         except Exception as err:
             return _response(500, {"error": f"Failed to list sessions: {err}"})
+
+    # 6. Manual PHC Alert endpoint ("Send PHC Alert" button)
+    if method == "POST" and path == "/alert":
+        try:
+            payload = _parse_json_body(event)
+            if not isinstance(payload, dict):
+                raise ValueError("Request body must be a JSON object.")
+        except ValueError as err:
+            return _response(400, {"error": str(err)})
+
+        alert_result = send_freeze_alert(payload, force=True)
+        return _response(200, {"status": "ok", "alert": alert_result})
 
     return _response(
         404,
