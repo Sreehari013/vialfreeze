@@ -19,6 +19,7 @@ from typing import Any
 
 from db import attempt_dispatch, list_recent_sessions, save_session
 from safety_hook import enforce_clinical_safety_hook
+from agent import run_clinical_agent
 from physics import normalize_manifest, simulate_carrier_curves
 from weather_client import fetch_open_meteo, get_weather
 
@@ -254,13 +255,29 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
             "coolant_mode": valid["coolant_mode"],
             "risk_status": base_risk,
         }
+
+        agent_result = run_clinical_agent(
+            weather=weather,
+            physics_result=physics_for_hook,
+            vaccines=valid["vaccines"],
+            risk_status=base_risk,
+            coolant_mode=valid["coolant_mode"],
+            planned_wait_mins=valid["planned_wait_mins"],
+            freezer_temp_c=valid["freezer_temp_c"],
+        )
+        effective_agent_text = valid["agent_text"] or agent_result["advisory_text"]
+
         safety_report = enforce_clinical_safety_hook(
             physics_result=physics_for_hook,
-            agent_text=valid["agent_text"],
+            agent_text=effective_agent_text,
             manifest=valid["vaccines"],
             simulated_hack=valid["simulated_hack"],
         )
         risk_status = safety_report["risk_status"]
+        agent_payload = {
+            **agent_result,
+            "advisory_text": safety_report["sanitized_text"],
+        }
 
         try:
             saved_session = save_session(
@@ -277,10 +294,26 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
                     "risk_status": risk_status,
                     "guardrail_blocked": safety_report["guardrail_blocked"],
                     "hook_triggered": safety_report["hook_triggered"],
+                    "agent_mode": agent_result["agent_mode"],
                 }
             )
         except Exception as err:
             return _response(500, {"error": f"Failed to persist session: {err}"})
+
+        # Structured trace for AWS CloudWatch Logs
+        print(
+            json.dumps(
+                {
+                    "event": "vialfreeze_analyze",
+                    "session_id": saved_session["session_id"],
+                    "location": weather["location"],
+                    "risk_status": risk_status,
+                    "agent_mode": agent_result["agent_mode"],
+                    "agent_trace": agent_result["agent_trace"],
+                    "hook_triggered": safety_report["hook_triggered"],
+                }
+            )
+        )
 
         return _response(
             200,
@@ -291,6 +324,7 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
                 "dispatch_status": saved_session["dispatch_status"],
                 "weather": weather,
                 "analysis": analysis,
+                "agent": agent_payload,
                 "safety_hook": safety_report,
             },
         )
