@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextvars
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Any
@@ -75,6 +76,18 @@ def _format_minutes_sec(mins: float | None) -> str:
     if m == 0:
         return f"{s} sec"
     return f"{m} min {s} sec"
+
+
+def _format_minutes_sec_hi(mins: float | None) -> str:
+    if mins is None or mins <= 0:
+        return "0 मिनट"
+    total_sec = int(round(float(mins) * 60))
+    m, s = divmod(total_sec, 60)
+    if s == 0:
+        return f"{m} मिनट"
+    if m == 0:
+        return f"{s} सेकंड"
+    return f"{m} मिनट {s} सेकंड"
 
 
 # ------------------------------------------------------------------
@@ -232,19 +245,33 @@ def _build_deterministic_directive(
     vaccines: list[str],
     risk_status: str,
     coolant_mode: str,
+    language: str = "en-IN",
 ) -> tuple[str, str, dict[str, Any]]:
     """Build exact 3-bullet PHC morning directive directly from verified physics_result."""
     plan = build_uip_packing_plan(vaccines, risk_status)
     loc = weather.get("location", "your clinic")
     ambient_c = float(weather.get("ambient_temp_c", physics_result.get("ambient_c", 0.0)))
     min_planned = physics_result.get("min_vial_temp_planned_c")
+    max_planned = physics_result.get("max_vial_temp_planned_c")
+    is_heat_breach = max_planned is not None and float(max_planned) > 8.0
     cond = physics_result.get("conditioning") if isinstance(physics_result.get("conditioning"), dict) else {}
     req_wait = physics_result.get("required_wait_mins", cond.get("required_wait_mins"))
     rec_coolant = str(physics_result.get("recommended_coolant", cond.get("recommended_coolant")) or "")
     is_subzero = ambient_c <= 0.5 or rec_coolant == "cool_water_pack"
 
     if risk_status == "RED":
-        if is_subzero and coolant_mode == "ice_pack":
+        if is_heat_breach:
+            wait_str = _format_minutes_sec(req_wait) if req_wait else "until water droplets rattle inside"
+            action_now = (
+                f"HOLD DISPATCH at {loc} ({ambient_c:.1f}°C). Cool Water Packs overheat vials to "
+                f"{float(max_planned):.1f}°C (above WHO +8.0°C limit)—switch to Conditioned Ice Packs "
+                f"(0°C, {wait_str}) before packing."
+            )
+            advisory_short = (
+                f"Alert for {loc}: heat risk above 8 degrees Celsius detected. Hold dispatch and switch "
+                f"to conditioned ice packs for {wait_str} before packing."
+            )
+        elif is_subzero and coolant_mode == "ice_pack":
             if min_planned is not None:
                 action_now = (
                     f"HOLD DISPATCH at {loc} ({ambient_c:.1f}°C). Frozen ice packs cannot condition in sub-zero air "
@@ -308,6 +335,40 @@ def _build_deterministic_directive(
         f"- **Vial Layering:** {plan['vial_layering']}\n"
         f"- **Shake-Test Verification:** {plan['shake_test_verification']}"
     )
+    advisory_short = re.sub(r"\b1\s+min\b", "1 minute", advisory_short)
+    advisory_short = re.sub(r"\bmin\b", "minutes", advisory_short)
+    advisory_short = re.sub(r"\b1\s+sec\b", "1 second", advisory_short)
+    advisory_short = re.sub(r"\bsec\b", "seconds", advisory_short)
+    if language == "hi-IN":
+        wait_hi = _format_minutes_sec_hi(req_wait) if req_wait else "जब तक पानी की बूंदें न बन जाएं"
+        if risk_status == "RED":
+            if is_heat_breach:
+                advisory_short = (
+                    f"{loc} के लिए गर्मी की चेतावनी: तापमान 8 डिग्री सेल्सियस से ऊपर जा सकता है। "
+                    f"डिस्पैच रोकें और आइस पैक को {wait_hi} तक खुले में कंडीशन करके पैक करें।"
+                )
+            elif is_subzero and coolant_mode == "ice_pack":
+                advisory_short = (
+                    f"{loc} के लिए चेतावनी: बाहर का तापमान {ambient_c:.1f} डिग्री सेल्सियस है। "
+                    f"डिस्पैच रोकें और वैक्सीन को जमने से बचाने के लिए तुरंत कूल वाटर पैक का उपयोग करें।"
+                )
+            else:
+                advisory_short = (
+                    f"{loc} के लिए फ्रीज़ चेतावनी: डिस्पैच रोकें और आइस पैक को {wait_hi} तक "
+                    f"खुले में रखें जब तक अंदर पानी की बूंदें न बन जाएं।"
+                )
+        else:
+            if coolant_mode == "cool_water_pack" or is_subzero:
+                advisory_short = (
+                    f"{loc} के लिए पैकिंग सुरक्षित है। कूल वाटर पैक 6 घंटे के सफर में "
+                    f"वैक्सीन को सुरक्षित तापमान पर रखेंगे।"
+                )
+            else:
+                advisory_short = (
+                    f"{loc} के लिए पैकिंग सुरक्षित है। कंडीशंड आइस पैक 6 घंटे के सफर में "
+                    f"वैक्सीन को सुरक्षित तापमान पर रखेंगे।"
+                )
+
     return advisory_text, advisory_short, plan
 
 
@@ -321,6 +382,7 @@ def run_clinical_agent(
     freezer_temp_c: float = -20.0,
     use_bedrock: bool | None = None,
     timeout_seconds: float | None = None,
+    language: str = "en-IN"
 ) -> dict[str, Any]:
     """
     Invoke the AWS Strands Agent with a tight timeout and guaranteed deterministic fallback.
@@ -340,6 +402,7 @@ def run_clinical_agent(
             vaccines=vaccines,
             risk_status=risk_status,
             coolant_mode=coolant_mode,
+            language=language,
         )
 
         if not should_use_bedrock or not STRANDS_AVAILABLE:

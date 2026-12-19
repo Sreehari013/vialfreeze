@@ -57,13 +57,13 @@ export default function DispatchAuditPanel({
               {sessionId || "None yet"}
             </code>{" "}
             • Enforced by{" "}
-            <code className="font-mono text-xs text-blue-800">
+            <code className="font-mono text-xs text-blue-800 whitespace-nowrap">
               ConditionExpression: risk_status &lt;&gt; :red
             </code>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
           <button
             type="button"
             disabled={!sessionId || dispatching}

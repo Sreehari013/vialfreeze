@@ -190,30 +190,45 @@ def _derive_risk_status(analysis: dict[str, Any], ambient_c: float, coolant_mode
         return explicit
     if analysis.get("breach_detected") is True or analysis.get("planned_breach_detected") is True:
         return "RED"
-    if analysis.get("planned_breach_minute") is not None or analysis.get("breach_minute") is not None:
+    if (
+        analysis.get("freeze_breach_minute") is not None
+        or analysis.get("planned_breach_minute") is not None
+        or analysis.get("breach_minute") is not None
+        or analysis.get("heat_breach_minute") is not None
+    ):
         return "RED"
 
     threshold = analysis.get(
-        "freeze_kill_c",
-        analysis.get("freeze_threshold_c", analysis.get("critical_freeze_temp_c")),
+        "critical_freeze_point_c",
+        analysis.get(
+            "freeze_kill_c",
+            analysis.get("freeze_threshold_c", analysis.get("critical_freeze_temp_c")),
+        ),
     )
     has_freeze_sensitive = (
         threshold is not None
-        if any(k in analysis for k in ("freeze_kill_c", "freeze_threshold_c", "critical_freeze_temp_c"))
+        if any(
+            k in analysis
+            for k in (
+                "critical_freeze_point_c",
+                "freeze_kill_c",
+                "freeze_threshold_c",
+                "critical_freeze_temp_c",
+            )
+        )
         else True
     )
     if has_freeze_sensitive and coolant_mode == "ice_pack" and ambient_c <= 0.5:
         return "RED"
 
     min_planned = analysis.get("min_vial_temp_planned_c")
-    if threshold is not None and min_planned is not None and float(min_planned) <= float(threshold):
-        return "RED"
+    if has_freeze_sensitive and min_planned is not None:
+        if (threshold is not None and float(min_planned) <= float(threshold)) or float(min_planned) < 0.0:
+            return "RED"
     max_planned = analysis.get("max_vial_temp_planned_c")
     if max_planned is not None and float(max_planned) > 8.0:
         return "RED"
     return "GREEN"
-
-
 
 def _parse_json_body(event: dict[str, Any]) -> Any:
     raw_body = event.get("body")
@@ -295,6 +310,7 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
             coolant_mode=valid["coolant_mode"],
             planned_wait_mins=valid["planned_wait_mins"],
             freezer_temp_c=valid["freezer_temp_c"],
+            language=valid["language"],
         )
         effective_agent_text = valid["agent_text"] or agent_result["advisory_text"]
 
@@ -321,6 +337,12 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
                     "planned_wait_mins": valid["planned_wait_mins"],
                     "freezer_temp_c": valid["freezer_temp_c"],
                     "min_vial_temp_planned_c": analysis.get("min_vial_temp_planned_c"),
+                    "planned_min_vial_c": analysis.get("min_vial_temp_planned_c"),
+                    "planned_max_vial_c": max_planned_c,
+                    "heat_breach": bool(max_planned_c is not None and max_planned_c > 8.0),
+                    "planned_min_vial_c": analysis.get("min_vial_temp_planned_c"),
+                    "planned_max_vial_c": max_planned_c,
+                    "heat_breach": bool(max_planned_c is not None and max_planned_c > 8.0),
                     "min_vial_temp_safe_c": analysis.get("min_vial_temp_safe_c"),
                     "risk_status": risk_status,
                     "guardrail_blocked": safety_report["guardrail_blocked"],
@@ -333,16 +355,34 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
         
         alert_result = send_freeze_alert(saved_session)
         voice_text = agent_result["advisory_short"]
+        is_hi = valid["language"] == "hi-IN"
         if risk_status == "RED" and base_risk != "RED":
-            voice_text = (
-                f"Clinical safety override for {weather['location']}: freeze risk detected. "
-                f"Hold dispatch and follow the VialFreeze safe protocol before packing."
-            )
+            if is_hi:
+                voice_text = (
+                    f"{weather['location']} के लिए सुरक्षा चेतावनी: डिस्पैच रोकें और "
+                    f"पैक करने से पहले सुरक्षित प्रोटोकॉल का पालन करें।"
+                )
+            else:
+                risk_label = (
+                    "heat risk above 8 degrees Celsius"
+                    if (max_planned_c is not None and max_planned_c > 8.0)
+                    else "freeze risk"
+                )
+                voice_text = (
+                    f"Clinical safety override for {weather['location']}: {risk_label} detected. "
+                    f"Hold dispatch and follow the VialFreeze safe protocol before packing."
+                )
         elif safety_report["hook_triggered"] == "NO_SALT_WATER_OVERRIDE":
-            voice_text = (
-                f"Safety override: adding salt or brine to vaccine ice packs is strictly prohibited. "
-                f"{voice_text}"
-            )
+            if is_hi:
+                voice_text = (
+                    f"सुरक्षा चेतावनी: वैक्सीन आइस पैक में नमक या खारा पानी मिलाना सख्त मना है। "
+                    f"{voice_text}"
+                )
+            else:
+                voice_text = (
+                    f"Safety override: adding salt or brine to vaccine ice packs is strictly prohibited. "
+                    f"{voice_text}"
+                )
         voice_cue = generate_voice_cue(voice_text, language=valid["language"])
 
         # Structured trace for AWS CloudWatch Logs

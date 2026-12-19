@@ -58,6 +58,7 @@ export default function App() {
   const [plannedWait, setPlannedWait] = useState(30);
   const [coolantMode, setCoolantMode] = useState('ice_pack');
   const [vaccines, setVaccines] = useState(['HepB', 'OPV']);
+  const [voiceLanguage, setVoiceLanguage] = useState('en-IN');
 
   const [loading, setLoading] = useState(false);
   const [testingHack, setTestingHack] = useState(false);
@@ -104,7 +105,7 @@ export default function App() {
       customParams && 'override_temp_c' in customParams
         ? customParams.override_temp_c
         : overrideTempC;
-
+    const reqLang = customParams?.language ?? voiceLanguage;
     if (!reqLocation) {
       setError('Please pick a route button or type a city name.');
       return;
@@ -127,6 +128,7 @@ export default function App() {
         planned_wait_mins: reqWait,
         coolant_mode: reqCoolant,
         vaccines: reqVaccines,
+        language: reqLang,
       };
       if (reqOverride !== null && reqOverride !== undefined) {
         payload.override_temp_c = Number(reqOverride);
@@ -194,6 +196,13 @@ export default function App() {
       },
       { isHackTest: true }
     );
+  };
+
+  const handleChangeVoiceLanguage = (nextLang) => {
+    setVoiceLanguage(nextLang);
+    if (result) {
+      runAnalysis({ language: nextLang });
+    }
   };
 
   const handleConfirmDispatch = async () => {
@@ -623,7 +632,7 @@ export default function App() {
                       isUnsafePlan ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white'
                     }`}
                   >
-                    {hasHeatBreach ? 'HEAT RISK' : hasBreach ? 'STATUS : UNSAFE' : 'STATUS : SAFE'}
+                    {hasHeatBreach ? 'HEAT RISK' : hasBreach ? 'UNSAFE' : 'SAFE'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">Coldest vaccine vial temp</p>
@@ -722,6 +731,8 @@ export default function App() {
               agent={result.agent}
               safetyHook={result.safety_hook}
               voiceCue={result.voice_cue}
+              voiceLanguage={voiceLanguage}
+              onChangeVoiceLanguage={handleChangeVoiceLanguage}
               onTestSaltHack={handleTestSaltHack}
               testingHack={testingHack}
               loading={loading}

@@ -32,6 +32,8 @@ export default function AgentGuardrailPanel({
   onTestSaltHack,
   testingHack = false,
   loading = false,
+  voiceLanguage = "en-IN",
+  onChangeVoiceLanguage,
 }) {
   const lines = renderDirectiveLines(
     safetyHook?.sanitized_text || agent?.advisory_text || ""
@@ -46,7 +48,13 @@ export default function AgentGuardrailPanel({
     if (!text) return;
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = voiceCue?.language || "en-IN";
+    const targetLang = voiceCue?.language || voiceLanguage || "en-IN";
+    utter.lang = targetLang;
+    const voices = window.speechSynthesis.getVoices();
+    const match =
+      voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(targetLang.slice(0, 2).toLowerCase()));
+    if (match) utter.voice = match;
     window.speechSynthesis.speak(utter);
   };
 
@@ -132,11 +140,43 @@ export default function AgentGuardrailPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-2 text-sm font-bold text-blue-950">
               <Volume2 className="w-4 h-4 text-blue-700" />
-              Amazon Polly Voice Cue (Aditi • {voiceCue?.language || "en-IN"})
+              Amazon Polly Voice Cue (Aditi • {voiceCue?.language || voiceLanguage})
             </span>
-            <span className="text-[11px] font-semibold text-blue-700 bg-white px-2 py-0.5 rounded-full border border-blue-200">
-              {voiceCue?.generated ? "Live Polly MP3" : "Local Preview Ready"}
-            </span>
+
+            <div className="flex items-center gap-2">
+              {onChangeVoiceLanguage && (
+                <div className="inline-flex rounded-lg border border-blue-200 bg-white p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => onChangeVoiceLanguage("en-IN")}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                      voiceLanguage === "en-IN"
+                        ? "bg-blue-700 text-white"
+                        : "text-blue-800 hover:bg-blue-50"
+                    }`}
+                  >
+                    EN
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => onChangeVoiceLanguage("hi-IN")}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                      voiceLanguage === "hi-IN"
+                        ? "bg-blue-700 text-white"
+                        : "text-blue-800 hover:bg-blue-50"
+                    }`}
+                  >
+                    हिंदी
+                  </button>
+                </div>
+              )}
+
+              <span className="text-[11px] font-semibold text-blue-700 bg-white px-2 py-0.5 rounded-full border border-blue-200">
+                {voiceCue?.generated ? "Live Polly MP3" : "Local Preview Ready"}
+              </span>
+            </div>
           </div>
 
           {voiceCue?.generated && voiceCue?.audio_data_uri ? (

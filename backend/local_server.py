@@ -10,7 +10,7 @@ import json
 import os
 import uuid
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 os.environ.setdefault("ENABLE_BEDROCK_AGENT", "false")
@@ -41,11 +41,28 @@ def _local_attempt_dispatch(session_id: str):
             "session_id": session_id,
         }
     if item.get("risk_status") == "RED":
+        max_vial = item.get("planned_max_vial_c")
+        if max_vial is None:
+            max_vial = item.get("max_vial_c")
+        min_vial = item.get("planned_min_vial_c")
+        if min_vial is None:
+            min_vial = item.get("min_vial_c")
+
+        is_heat = bool(item.get("heat_breach")) or (
+            max_vial is not None and float(max_vial) > 8.0
+        )
+        if is_heat:
+            breach_reason = "heat excursion > +8.0°C predicted"
+        elif min_vial is not None and float(min_vial) <= 0.0:
+            breach_reason = "freeze breach predicted"
+        else:
+            breach_reason = "thermal safety breach predicted"
+
         return 409, {
             "error": "DISPATCH_BLOCKED_UNSAFE_RED",
             "message": (
                 "DynamoDB conditional safety lock physically rejected this dispatch: "
-                "risk_status is RED (freeze breach predicted). Switch to the recommended "
+                f"risk_status is RED ({breach_reason}). Switch to the recommended "
                 "safe protocol and re-analyze before dispatching."
             ),
             "session_id": session_id,
@@ -86,6 +103,13 @@ lambda_handler.list_recent_sessions = _local_list_recent_sessions
 db.save_session = _local_save_session
 db.attempt_dispatch = _local_attempt_dispatch
 db.list_recent_sessions = _local_list_recent_sessions
+lambda_handler.generate_voice_cue = lambda text, language="en-IN": {
+    "generated": False,
+    "audio_data_uri": None,
+    "voice_id": "Aditi",
+    "language": language,
+    "status": "local_preview",
+}
 
 
 class LocalHandler(BaseHTTPRequestHandler):
@@ -124,6 +148,6 @@ class LocalHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("127.0.0.1", 8000), LocalHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", 8000), LocalHandler)
     print("VialFreeze local backend running at http://localhost:8000 (Ctrl+C to stop)")
     server.serve_forever()

@@ -118,11 +118,28 @@ def attempt_dispatch(session_id: str) -> tuple[int, dict[str, Any]]:
 
         clean = _from_dynamodb(existing)
         if clean.get("risk_status") == "RED":
+            max_vial = clean.get("planned_max_vial_c")
+            if max_vial is None:
+                max_vial = clean.get("max_vial_c")
+            min_vial = clean.get("planned_min_vial_c")
+            if min_vial is None:
+                min_vial = clean.get("min_vial_c")
+
+            is_heat = bool(clean.get("heat_breach")) or (
+                max_vial is not None and float(max_vial) > 8.0
+            )
+            if is_heat:
+                breach_reason = "heat excursion > +8.0°C predicted"
+            elif min_vial is not None and float(min_vial) <= 0.0:
+                breach_reason = "freeze breach predicted"
+            else:
+                breach_reason = "thermal safety breach predicted"
+
             return 409, {
                 "error": "DISPATCH_BLOCKED_UNSAFE_RED",
                 "message": (
                     "DynamoDB conditional safety lock physically rejected this dispatch: "
-                    "risk_status is RED (freeze breach predicted). Switch to the recommended "
+                    f"risk_status is RED ({breach_reason}). Switch to the recommended "
                     "safe protocol and re-analyze before dispatching."
                 ),
                 "session_id": session_id,
