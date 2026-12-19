@@ -62,7 +62,7 @@ $$
 - When $T_{\text{amb}} \le 0.5^\circ\text{C}$ (e.g., sub-zero high-altitude clinics like Leh), bench conditioning cannot thaw frozen packs—VialFreeze automatically mandates **Cool Water Packs (`+4.0°C`)**.
 
 ### Stage B — 360-Minute Coupled Transport ODE
-Inside the closed 1.7 L vaccine carrier, pack temperature ($T_p$), carrier air ($T_a$), and center vial temperature ($T_v$) evolve via coupled Euler integration ($\Delta t = 1\text{ min}$, 360 steps, sampled every 15 minutes):
+Inside the closed 1.7 L vaccine carrier, pack temperature ($T_p$) and center vial temperature ($T_v$) evolve against ambient air ($T_{\text{amb}}$) via coupled Euler integration ($\Delta t = 1\text{ min}$, 360 steps, sampled every 15 minutes):
 
 - **Air-Pack-Wall Coupling:** $\alpha_{\text{in}} = 0.025\text{ min}^{-1}$ (reduced by **35%** to $0.01625\text{ min}^{-1}$ when freeze-safe outer buffer vials `OPV`/`BCG`/`Measles` shield the inner pouch), wall leakage $k_{\text{wall}} = 0.0022\text{ min}^{-1}$, and pack-to-vial transfer $\alpha_{\text{pack-vial}} = 0.012\text{ min}^{-1}$.
 - **Phase-Change Latent Buffers:** Models `0°C` ice melting (`LATENT_MELT_BUDGET_C = 18.0°C`) and freezing (`LATENT_FREEZE_BUDGET_C = 22.0°C`) plateaus so packs hold near `0°C` during phase transition.

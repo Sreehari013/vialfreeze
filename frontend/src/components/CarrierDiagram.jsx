@@ -10,7 +10,7 @@ function getPackVisual(coolantMode, packTempC) {
       stroke: "#047857",
       badgeBg: "#ecfdf5",
       badgeText: "#065f46",
-      label: "Cool Water Pack (+4°C)",
+      label: "Cool Water Pack",
       tempText: packTempC !== null ? `${packTempC > 0 ? "+" : ""}${packTempC.toFixed(1)}°C` : "+4.0°C", }; } if (packTempC !== null && packTempC < -10.0) { return { fill: "#1d4ed8", stroke: "#1e3a8a", badgeBg: "#eff6ff", badgeText: "#1e3a8a", label: "Deep Frozen Ice Pack", tempText: `${packTempC.toFixed(1)}°C`,
     };
   }
@@ -21,7 +21,7 @@ function getPackVisual(coolantMode, packTempC) {
       badgeBg: "#f0f9ff",
       badgeText: "#0369a1",
       label: "Icy Frost Risk Pack",
-      tempText: `${packTempC.toFixed(1)}°C`, }; } return { fill: "#06b6d4", stroke: "#0e7490", badgeBg: "#ecfeff", badgeText: "#155e75", label: "Conditioned Ice Pack (0°C)", tempText: packTempC !== null ? `${packTempC.toFixed(1)}°C` : "0.0°C",
+      tempText: `${packTempC.toFixed(1)}°C`, }; } return { fill: "#06b6d4", stroke: "#0e7490", badgeBg: "#ecfeff", badgeText: "#155e75", label: "Conditioned Ice Pack", tempText: packTempC !== null ? `${packTempC.toFixed(1)}°C` : "0.0°C",
   };
 }
 

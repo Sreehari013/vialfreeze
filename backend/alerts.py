@@ -44,6 +44,10 @@ def _clean_for_speech(text: str, max_chars: int = 600) -> str:
     if not text:
         return ""
     cleaned = re.sub(r"[*_`#]+", "", str(text))
+    cleaned = re.sub(r"\b1\s+min\b", "1 minute", cleaned)
+    cleaned = re.sub(r"\bmin\b", "minutes", cleaned)
+    cleaned = re.sub(r"\b1\s+sec\b", "1 second", cleaned)
+    cleaned = re.sub(r"\bsec\b", "seconds", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned[:max_chars].strip()
 

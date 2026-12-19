@@ -4,8 +4,8 @@ import { Snowflake, CloudFog, Mountain, Sparkles } from "lucide-react";
 export const WINTER_PRESETS = [
   {
     id: "shimla-crisis",
-    title: "Shimla 3°C Outreach",
-    subtitle: "30m summer habit • HepB + Penta + OPV",
+    title: "Shimla 3°C Winter Dawn",
+    subtitle: "Simulated • 30min habit • HepB + Penta + OPV",
     badge: "Test Case (3°C)",
     badgeColor: "bg-red-50 text-red-700 border-red-200",
     icon: Snowflake,
@@ -23,7 +23,7 @@ export const WINTER_PRESETS = [
   {
     id: "gorakhpur-fog",
     title: "Gorakhpur 8°C Fog Morning",
-    subtitle: "45m wait • IPV + DPT + BCG",
+    subtitle: "Simulated • 45min habit • IPV + DPT + BCG",
     badge: "Test Case (8°C)",
     badgeColor: "bg-amber-50 text-amber-800 border-amber-200",
     icon: CloudFog,
@@ -41,7 +41,7 @@ export const WINTER_PRESETS = [
   {
     id: "leh-subzero",
     title: "Leh, Ladakh Clinic",
-    subtitle: "Frozen packs • HepB + OPV",
+    subtitle: "Live Open-Meteo • Frozen packs • HepB + OPV",
     badge: "Live Weather",
     badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
     icon: Mountain,
