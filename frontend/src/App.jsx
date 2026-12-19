@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Snowflake,
   AlertTriangle,
@@ -20,6 +20,7 @@ import PresetBar from './components/PresetBar';
 import SafetyGateCard from './components/SafetyGateCard';
 import AgentGuardrailPanel from './components/AgentGuardrailPanel';
 import DispatchAuditPanel from './components/DispatchAuditPanel';
+import IntroSplash from './components/IntroSplash';
 
 const LIVE_PRESETS = [
   { key: 'leh', label: 'Leh, Ladakh', tag: 'Live' },
@@ -71,6 +72,12 @@ export default function App() {
   const [dispatchFeedback, setDispatchFeedback] = useState(null);
   const [alertFeedback, setAlertFeedback] = useState(null);
   const [sessions, setSessions] = useState([]);
+  const [introPhase, setIntroPhase] = useState('center');
+  const headerRef = useRef(null);
+  const logoIconRef = useRef(null);
+  const logoTitleRef = useRef(null);
+  const showRealLogo = introPhase === 'fade' || introPhase === 'done';
+  const showPageContent = introPhase !== 'center';
 
   const loadSessions = async () => {
     setLoadingSessions(true);
@@ -268,41 +275,85 @@ export default function App() {
   const formattedWait = analysis ? formatDuration(analysis.conditioning.required_wait_mins) : '';
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className={introPhase === 'done' ? 'min-h-screen flex flex-col' : 'h-screen overflow-hidden flex flex-col'}>
+      <IntroSplash
+        headerRef={headerRef}
+        logoIconRef={logoIconRef}
+        logoTitleRef={logoTitleRef}
+        onPhaseChange={setIntroPhase}
+      />
       {/* Royal Blue Medical-Grade Header */}
-      <header className="bg-gradient-to-r from-blue-950 via-blue-800 to-sky-700 text-white shadow-md">
+      <header ref={headerRef} className="bg-gradient-to-r from-blue-950 via-blue-800 to-sky-700 text-white shadow-md">
         <div className="max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-7 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="p-3 rounded-2xl bg-white/15 backdrop-blur-sm border border-white/25 shadow-inner">
+            <div
+              ref={logoIconRef}
+              className={`p-3 rounded-2xl bg-white/15 backdrop-blur-sm border border-white/25 shadow-inner transition-opacity duration-150 ${
+                showRealLogo ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
               <Snowflake className="w-8 h-8 text-sky-100" />
             </div>
             <div>
-              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">VialFreeze</h1>
-              <p className="text-sm sm:text-base text-blue-100 mt-0.5">
+              <h1
+                ref={logoTitleRef}
+                className={`inline-block text-3xl sm:text-4xl font-bold tracking-tight transition-opacity duration-150 ${
+                  showRealLogo ? 'opacity-100' : 'opacity-0'
+                }`}
+              >
+                VialFreeze
+              </h1>
+              <p
+                className={`text-sm sm:text-base text-blue-100 mt-0.5 transition-all duration-700 delay-200 ${
+                  showPageContent ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
+                }`}
+              >
                 Clinical Cold-Chain Mission Control &amp; Vaccine Freeze-Protection
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs sm:text-sm font-medium bg-white/15 backdrop-blur-sm px-4 py-2 rounded-full border border-white/25">
+          <div
+            className={`flex items-center gap-2 text-xs sm:text-sm font-medium bg-white/15 backdrop-blur-sm px-4 py-2 rounded-full border border-white/25 transition-all duration-700 delay-200 ${
+              showPageContent ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
+            }`}
+          >
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-300 animate-pulse" />
             AWS Serverless · ap-southeast-2
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 -mt-4 pb-12 space-y-6">
+      <main
+        className="relative z-40 flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 -mt-4 pb-12 space-y-6 will-change-transform"
+        style={{
+          transform: showPageContent
+            ? 'translate3d(0, 0, 0)'
+            : 'translate3d(0, calc(100vh - 115px), 0)',
+          opacity: showPageContent ? 1 : 0,
+          transition: showPageContent
+            ? 'transform 1350ms cubic-bezier(0.16, 1, 0.3, 1), opacity 350ms ease'
+            : 'none',
+        }}
+      >
         {/* One-Click India Winter Crisis Presets */}
-        <PresetBar
-          activePresetId={activePresetId}
-          onSelectPreset={handleSelectPreset}
-          loading={loading}
-        />
+        <div>
+          <PresetBar
+            activePresetId={activePresetId}
+            onSelectPreset={handleSelectPreset}
+            loading={loading}
+          />
+        </div>
 
         {/* Clean, Well-Spaced 3-Step Input Card */}
         <form
           onSubmit={handleAnalyze}
           className="bg-white/95 backdrop-blur border border-blue-100 rounded-2xl shadow-lg shadow-blue-900/5 p-5 sm:p-8 space-y-7"
+          style={{
+            transition: 'transform 1350ms cubic-bezier(0.16, 1, 0.3, 1) 200ms, opacity 1150ms ease 200ms',
+            transform: showPageContent ? 'translate3d(0, 0, 0)' : 'translate3d(0, 110px, 0)',
+            opacity: showPageContent ? 1 : 0,
+          }}
         >
           {/* STEP 1: Route & City */}
           <section className="space-y-4">
@@ -555,7 +606,13 @@ export default function App() {
 
         {/* Empty State */}
         {!analysis && !loading && (
-          <div className="bg-white/90 border border-dashed border-blue-200 rounded-2xl p-9 text-center space-y-2">
+          <div className="bg-white/90 border border-dashed border-blue-200 rounded-2xl p-9 text-center space-y-2"
+            style={{
+              transition: 'transform 1400ms cubic-bezier(0.16, 1, 0.3, 1) 320ms, opacity 1200ms ease 320ms',
+              transform: showPageContent ? 'translate3d(0, 0, 0)' : 'translate3d(0, 120px, 0)',
+              opacity: showPageContent ? 1 : 0,
+            }}
+          >
             <Sparkles className="w-9 h-9 text-blue-600 mx-auto" />
             <h3 className="text-lg font-bold text-slate-800">Ready to Check Your Vaccine Box</h3>
             <p className="text-sm sm:text-base text-slate-600 max-w-xl mx-auto">
