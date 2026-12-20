@@ -205,17 +205,15 @@ export default function CarrierDiagram({
               stroke={packStyle.stroke}
               strokeWidth="2"
             />
-            <text
-              x="60"
-              y="195"
-              textAnchor="middle"
-              fill="#ffffff"
-              fontSize="12.5"
-              fontWeight="700"
-              transform="rotate(-90 60 195)"
-            >
-              Pack 4 ({packStyle.tempText})
-            </text>
+            <g transform="rotate(-90 60 195)">
+              <text x="25" y="200" textAnchor="middle" fill="#ffffff" fontSize="13" fontWeight="700">
+                Pack 4
+              </text>
+              <rect x="72" y="183" width="66" height="24" rx="12" fill={packStyle.badgeBg} />
+              <text x="105" y="199" textAnchor="middle" fill={packStyle.badgeText} fontSize="11.5" fontWeight="700">
+                {packStyle.tempText}
+              </text>
+            </g>
 
             {/* Pack 2 — Right */}
             <rect
@@ -228,17 +226,15 @@ export default function CarrierDiagram({
               stroke={packStyle.stroke}
               strokeWidth="2"
             />
-            <text
-              x="400"
-              y="195"
-              textAnchor="middle"
-              fill="#ffffff"
-              fontSize="12.5"
-              fontWeight="700"
-              transform="rotate(90 400 195)"
-            >
-              Pack 2 ({packStyle.tempText})
-            </text>
+            <g transform="rotate(90 400 195)">
+              <text x="365" y="200" textAnchor="middle" fill="#ffffff" fontSize="13" fontWeight="700">
+                Pack 2
+              </text>
+              <rect x="412" y="183" width="66" height="24" rx="12" fill={packStyle.badgeBg} />
+              <text x="445" y="199" textAnchor="middle" fill={packStyle.badgeText} fontSize="11.5" fontWeight="700">
+                {packStyle.tempText}
+              </text>
+            </g>
           </g>
 
           {/* Outer Buffer Ring */}

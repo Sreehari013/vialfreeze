@@ -185,3 +185,5 @@ __pycache__/
 deploy.zip
 node_modules/
 frontend/dist/
+backend/lambda_build/
+backend/deploy.zip
